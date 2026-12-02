@@ -33,6 +33,32 @@
     return names.some((n) => new RegExp(`\\bsoy (el |la )?(dr\\.? |dra\\.? )?${n.replace(/[^a-z]/g, '')}\\b`).test(t));
   };
 
+  // Turnia: el rubro sale de la columna que lo diga (Rubro, Segmento, Especialidad, Tipo…) y, si no hay, de la
+  // lista, la fuente o el nombre. Lo dental gana («estética dental» es de un odontólogo). Sin pistas: Odontólogos.
+  const rubroFrom = (t) => {
+    t = fold(t);
+    if (!t) return null;
+    if (/odont|dental|dentist|ortodon|implant|bucal/.test(t)) return 'odontologos';
+    if (/estetic|dermat|belleza|cosmet|\bspa\b|depila|laser|botox|facial|corporal|beauty/.test(t)) return 'esteticas';
+    return null;
+  };
+  function turniaRubroOf(x) {
+    if (!x) return 'odontologos';
+    for (const v of [x.rubro, x.segment, x.campaign, x.source, x.org, x.name]) {
+      const r = rubroFrom(v);
+      if (r) return r;
+    }
+    return 'odontologos';
+  }
+  const turniaRubroLabel = (k) => (k === 'esteticas' ? 'Clínicas estéticas' : 'Odontólogos');
+  // El SDR: Axel o Facundo (Facu); lo demás o vacío, «sin».
+  function sdrKey(v) {
+    const t = fold(v).trim();
+    if (/^facu/.test(t)) return 'facundo';
+    if (/^axel\b/.test(t)) return 'axel';
+    return 'sin';
+  }
+
   // ─── Turnia ─────────────────────────────────────────────────
   const turnia = {
     id: 'turnia',
@@ -67,8 +93,15 @@
       a.googleAds = /google ads/i.test(a.signals || '');
       a.metaAds = /meta ads|anuncios en (instagram|facebook)/i.test(a.signals || '');
       a.ads = a.googleAds || a.metaAds;
+      a.rubro = turniaRubroLabel(turniaRubroOf(a));
       return a;
     },
+    // Rubro (02/12/2026): desde que Axel sumó centros estéticos, la base de Turnia tiene dos rubros. La
+    // cola y Prospectos se cortan por rubro y por SDR (quién lo prospectó) con un selector arriba.
+    rubros: [['odontologos', 'Odontólogos'], ['esteticas', 'Clínicas estéticas']],
+    rubroOf: (x) => turniaRubroOf(x),
+    sdrs: [['axel', 'Axel'], ['facundo', 'Facundo'], ['sin', 'Sin SDR']],
+    sdrOf: (x) => sdrKey(x && x.sdr),
     metricsKey: 'turnia',
     dashboardHash: '#turnia',
     entity: { one: 'odontólogo', many: 'odontólogos', org: 'Consultorio' },
@@ -100,7 +133,7 @@
       ['Uso Doctoralia / Dentalink', 'La integración todavía no está: en el piloto Sofi da turnos en los horarios que le reserves.'],
       ['¿Y si se equivoca?', 'Usa solo lo que cargás; lo que no sabe lo deja como tarea para una persona y ves todas las conversaciones.'],
     ],
-    dims: [['zone', 'Zona'], ['priority', 'Prioridad'], ['phoneKind', 'Teléfono'], ['campaign', 'Lista'], ['sdr', 'SDR'], ['lastChannel', 'Canal']],
+    dims: [['rubro', 'Rubro'], ['zone', 'Zona'], ['priority', 'Prioridad'], ['phoneKind', 'Teléfono'], ['campaign', 'Lista'], ['sdr', 'SDR'], ['lastChannel', 'Canal']],
     stageNames: {
       por_contactar: 'Por contactar', saludado: 'Saludado', contactado: 'Demo enviada', respondio: 'Respondió', interesado: 'Interesado',
       reunion: 'Reunión', cliente: 'Cliente', perdido: 'No le interesa', invalido: 'No tiene WhatsApp', baja: 'Pidió no recibir más',

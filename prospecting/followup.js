@@ -45,6 +45,9 @@
       window: q.window || null,
       lastAction: q.lastAction || null,
       zone: q.zone || '',
+      // Turnia: el rubro y el SDR de la cuenta, si la cola ya los manda (si no, el panel los toma de su cuenta).
+      segment: q.segment || q.rubro || q.specialty || q.especialidad || q.vertical || q.category || '',
+      sdr: q.sdr || q.createdBy || '',
       phone: q.phone || '',
       // Las líneas de WhatsApp (0022, 5483) con un chat o confirmadas para su número (Turnia).
       lines: Array.isArray(q.lines) ? q.lines.map(String) : [],
