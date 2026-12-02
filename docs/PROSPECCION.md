@@ -55,6 +55,16 @@ La lista «Inmobiliarias» que armó Facu en el panel de habita. (`/admin/inmobi
 
 Las reglas son las de su código, copiadas sin cambios en `prospecting/agencies.js` (de `commercial.ts` y `demo-funnel.ts`); las filas las calcula habita. y llegan por `GET /api/prospeccion?vista=inmobiliarias`. Las acciones van por la misma ruta (ver `docs/PROSPECCION.md` de amoblaia). Si Facu cambia una regla allá, hay que copiarla acá.
 
+## Turnia · Rubro y SDR en la cola y en Prospectos (02/12/2026)
+
+Axel sumó a la base de Turnia unos 100 prospectos nuevos, entre odontólogos y clínicas o centros estéticos. Como ya están en la base de Turnia, entran solos a su cola y a la pestaña Prospectos: no hay que importar nada aparte. Arriba de la **Cola de ejecución** (debajo de «Quién ejecuta» y el período) y en **Prospectos** hay dos selectores, y la elección se mantiene entre las dos pestañas:
+
+- **Rubro:** Todos · Odontólogos · Clínicas estéticas. Sale de la columna de rubro de la cuenta (Rubro, Segmento, Especialidad, Tipo, Vertical o Categoría). Si la cuenta no la tiene, sale de la lista, la fuente o el nombre. Lo dental tiene prioridad: «Estética dental» cuenta como odontólogo. Si no hay ningún dato, la cuenta queda como Odontólogos (`turnia.rubroOf` en `units.js`).
+- **SDR:** Todos · Axel · Facundo (y «Sin SDR» solo si hay alguno). Es quien prospectó la cuenta, según su columna SDR, Responsable, «Creado por» o «Prospectó». No es lo mismo que «Quién ejecuta», que depende del responsable de la tarea (`turnia.sdrOf`).
+- Los dos filtran la lista, las tarjetas de etapas, los períodos y «Ejecutar siguiente», y cada opción muestra cuántos hay. En Prospectos se suman las columnas Rubro y SDR, y el Embudo puede cortarse por Rubro en «Por segmento».
+- Si la cola de Turnia ya manda `rubro`/`segment` y `sdr` en cada tarea, se usan esos valores. Si no, se toman de su cuenta (`?vista=filas`), que el panel trae una vez en segundo plano.
+- habita. no lo necesita, porque su base tiene un solo rubro (inmobiliarias).
+
 ## Turnia · Odontólogos (`?vista=odontologos`)
 
 La misma vista de Facu, para Turnia, armada con sus cuentas (no hace falta nada nuevo en Turnia):

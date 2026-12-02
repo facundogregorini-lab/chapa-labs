@@ -3072,6 +3072,68 @@
 }
   const FU_EXECUTOR_LABEL={extension:'Extensión',facu:'Facu',axel:'Axel'};
 
+  // Rubro y SDR de cada tarea de Turnia (02/12/2026): Odontólogos o Clínicas estéticas, y quién lo prospectó
+  // (Axel o Facundo). Si la cola de Turnia ya los manda se usan; si no, salen de su cuenta (?vista=filas), que
+  // se trae una vez en segundo plano. Las reglas de rubro y SDR están en units.js (turnia.rubroOf / sdrOf).
+  const fuTagCache=new WeakMap(),fuAccountIndex=new WeakMap();
+  let fuTagAccountsAsked=false;
+  function fuTurniaAccounts() {
+    const d=state.data.turnia;
+    if(d?.accounts)return d.accounts;
+    if(!fuTagAccountsAsked&&!state.demo&&state.session?.user&&state.fu.n&&!state.fu.loading){
+      fuTagAccountsAsked=true;
+      setTimeout(()=>loadUnit('turnia',{quiet:true,noSync:true}).then(()=>{if(state.unit==='turnia'&&isFu())render();}).catch(()=>{}),0);
+    }
+    return null;
+  }
+  function fuTags(x) {
+    if(!x||x.unit!=='turnia')return null;
+    const u=unitOf('turnia');
+    if(!u?.rubroOf)return null;
+    const accounts=fuTurniaAccounts();
+    const hit=fuTagCache.get(x);
+    if(hit&&hit.accounts===accounts)return hit.tags;
+    let acc=null;
+    if(accounts){
+      let idx=fuAccountIndex.get(accounts);
+      if(!idx){
+        idx={id:new Map(),name:new Map()};
+        for(const a of accounts){
+          idx.id.set(a.id,a);
+          for(const k of [a.org,a.name]){const t=String(k||'').trim().toLowerCase();if(t&&!idx.name.has(t))idx.name.set(t,a);}
+        }
+        fuAccountIndex.set(accounts,idx);
+      }
+      acc=(x.code&&idx.id.get(x.code))||idx.id.get(x.id)||idx.name.get(String(x.name||'').trim().toLowerCase())||null;
+    }
+    const src={...(acc||{}),name:x.name||acc?.name,...(x.segment?{segment:x.segment,rubro:''}:{}),sdr:x.sdr||acc?.sdr||''};
+    const tags={rubro:u.rubroOf(src),sdr:u.sdrOf(src)};
+    fuTagCache.set(x,{accounts,tags});
+    return tags;
+  }
+  /** ¿Pasa el selector de rubro y SDR? `skip` deja afuera uno, para contar sus opciones. */
+  function fuTagOk(x,q,skip) {
+    if(skip==='all'||x?.unit!=='turnia'||(!q.rubro&&!q.sdr))return true;
+    const t=fuTags(x);
+    if(!t)return true;
+    if(skip!=='rubro'&&q.rubro&&t.rubro!==q.rubro)return false;
+    if(skip!=='sdr'&&q.sdr&&t.sdr!==q.sdr)return false;
+    return true;
+  }
+  /** Los dos selectores (Rubro · SDR) de Turnia, con cuántos hay en cada opción. */
+  function fuTagBars(q,list,where) {
+    const u=unitOf('turnia');
+    if(!u?.rubros)return '';
+    const count=(kind,key)=>list.filter(x=>fuTagOk(x,q,kind)&&(fuTags(x)||{})[kind]===key).length;
+    const total=(kind)=>list.filter(x=>fuTagOk(x,q,kind)).length;
+    const bar=(kind,label,options)=>`<div class="os-fu-executor-bar os-fu-tag-bar" role="group" aria-label="${label}" data-testid="fu-${where}-${kind}">
+      <span class="os-fu-tag-label">${label}</span>
+      ${[['','Todos'],...options].map(([k,l])=>[k,l,k?count(kind,k):total(kind)]).filter(([k,,c])=>!k||c>0||q[kind]===k||(kind==='rubro'))
+        .map(([k,l,c])=>`<button type="button" data-fu="tag-${kind}" data-fu-tag="${k}" aria-pressed="${(q[kind]||'')===k}" class="${(q[kind]||'')===k?'is-on':''}">${esc(l)} <b>${int(c)}</b></button>`).join('')}
+    </div>`;
+    return `<div class="os-fu-tag-bars" data-testid="fu-${where}-tags">${bar('rubro','Rubro',u.rubros)}${bar('sdr','SDR',u.sdrs)}</div>`;
+  }
+
   // «Pendiente» es la cola (lo que falta ejecutar). «Hoy», «Ayer» y «Esta semana» (desde el lunes, en la
   // hora del navegador) son lo ya ejecutado en ese período (`n.executed`, un envío por fila): lo que se
   // ejecuta deja la cola, así que filtrar la cola por fecha no traía lo hecho (13/11/2026).
@@ -3137,19 +3199,20 @@
     : q.kpi==='bloqueadas' ? n.blocked
     : q.kpi==='respuestas' ? n.queue.filter(x=>x.group==='respuestas')
     : q.kpi==='demos' ? n.queue.filter(x=>x.group==='demos') : [...n.queue,...(n.facu||[])];
-  const pick=(list)=>list.filter(x=>{
+  const pick=(list,skip)=>list.filter(x=>{
     if(scope!=='todas'&&x.unit!==scope)return false;
     if(current && !(current.technical.includes(x.stage) && (!current.situation||x.situation===current.situation)))return false;
     if(q.tech&&x.stage!==q.tech)return false;
     if(q.situation&&x.situation!==q.situation&&x.catalogSituation!==q.situation&&!x.productSituations?.includes(q.situation))return false;
     if(q.rule&&x.ruleKey!==q.rule)return false;
     if(q.group&&x.group!==q.group)return false;
+    if(!fuTagOk(x,q,skip))return false;
     return true;
   });
   const sort={comercial:F.byPriority,score:(a,b)=>(b.score??-1)-(a.score??-1)||F.byPriority(a,b),
     antiguo:(a,b)=>String(a.since||'').localeCompare(String(b.since||'')),
     reciente:(a,b)=>String(b.since||'').localeCompare(String(a.since||''))};
-  const narrow=(list,order)=>F.filter(pick(list),{...state.fu.f,unit:scope==='todas'?state.fu.f.unit||'todas':scope,q:q.search}).sort(sort[order]||sort.comercial);
+  const narrow=(list,order,skip)=>F.filter(pick(list,skip),{...state.fu.f,unit:scope==='todas'?state.fu.f.unit||'todas':scope,q:q.search}).sort(sort[order]||sort.comercial);
   const pending=narrow(base,q.order);
   // Lo ejecutado va del más reciente al más viejo, salvo que se pida «Más antiguas».
   const done=q.closed?[]:narrow(n.executed||[],q.order==='antiguo'?'antiguo':'reciente');
@@ -3166,7 +3229,9 @@
   const lines={};
   for(const x of byPeriod)for(const l of (x.lines?.length?x.lines:['—']))lines[l]=(lines[l]||0)+1;
   const byLine=q.line?F.filter(byPeriod,{line:q.line}):byPeriod;
-  return {q,snap,stages,current,all:base,rows:byLine,executors,periods,lines,executed:Boolean(period)};
+  // Turnia: lo que cuentan los selectores de rubro y SDR (la misma lista, sin esos dos filtros).
+  const untagged=scope==='turnia'?byWho(period?narrow(n.executed||[],'reciente','all').filter(x=>fuInPeriod(x,period)):narrow(base,q.order,'all')):[];
+  return {q,snap,stages,current,all:base,rows:byLine,executors,periods,lines,untagged,executed:Boolean(period)};
 }
 
   // ¿Tienen WhatsApp? (Turnia, op whatsapp-check): fijo o celular salió de cómo venía escrito el número y
@@ -3308,7 +3373,7 @@
 
   function fuHoy() {
   const scope=fuScope(),n=state.fu.n;
-  const {q,snap,stages,current,rows,executors,periods,lines,executed}=fuQueueSelection(scope);
+  const {q,snap,stages,current,rows,executors,periods,lines,untagged,executed}=fuQueueSelection(scope);
   const customStageKeys=new Set((snap?.catalog?.stages||[]).map(x=>x.key));
   const commercialStages=stages.filter(x=>!customStageKeys.has(x.key));
   const customStages=stages.filter(x=>customStageKeys.has(x.key));
@@ -3326,7 +3391,7 @@
     (!stage||stage.technical.includes(x.stage)&&(!stage.situation||x.situation===stage.situation))&&
     (!q.situation||x.situation===q.situation||x.catalogSituation===q.situation||x.productSituations?.includes(q.situation))&&
     (!q.rule||x.ruleKey===q.rule)&&
-    (q.closed||!q.executor||fuExecutor(x)===q.executor)&&inTime(x)).length;
+    (q.closed||!q.executor||fuExecutor(x)===q.executor)&&fuTagOk(x,q)&&inTime(x)).length;
   // En lo ejecutado, cada tarjeta suma debajo del número su variación contra el período anterior.
   const win=executed?fuPeriodWindows(q.period):null;
   const deltaPill=(stage)=>{
@@ -3359,6 +3424,7 @@
     <div class="os-fu-period-bar" role="group" aria-label="Cuándo" data-testid="fu-queue-period">
       ${FU_PERIODS.map(([k,l])=>`<button type="button" data-fu="queue-period" data-fu-period="${k}" aria-pressed="${(q.period||'')===k}" class="${(q.period||'')===k?'is-on':''}">${esc(l)} <b>${int(periods[k]||0)}</b></button>`).join('')}
     </div>
+    ${scope==='turnia'?fuTagBars(q,untagged,'queue'):''}
   </div>`;
   return `<section class="os-fu-center" data-testid="followup-queue">
     ${topFilters}
@@ -3910,12 +3976,17 @@
     if (pu && !state.demo) return renderPool(pu);
     const n = state.fu.n;
     const f = state.fu.f;
-    const all = F.filter([...n.queue, ...n.scheduled, ...n.blocked], { ...f, unit: fuScope() });
+    const scope = fuScope(), q = fuQueueState(), tagged = scope === 'turnia';
+    const loose = F.filter([...n.queue, ...n.scheduled, ...n.blocked], { ...f, unit: scope });
+    // Turnia: el mismo selector de rubro y SDR que arriba de la cola (y la misma elección).
+    const all = tagged ? loose.filter((x) => fuTagOk(x, q)) : loose;
     const shown = state.more['fu-prospectos'] ? all.length : 100;
+    const tags = (x) => fuTags(x) || {}, rubroName = (k) => (unitOf('turnia').rubros.find(([r]) => r === k) || [, '—'])[1], sdrName = (k) => (unitOf('turnia').sdrs.find(([r]) => r === k) || [, '—'])[1];
     return `<section class="hero"><div><span class="eyebrow">Prospectos</span><h1>${int(all.length)} en seguimiento</h1><p>Todos los que tienen una próxima acción en algún producto. Tocá uno para ver su contexto, su historia y lo que se puede hacer.</p></div></section>
       ${fuToolbar()}
-      <section class="card glass"><div class="table-wrap"><table><thead><tr><th>Prospecto</th><th>Producto</th><th>Responsable</th><th>Etapa</th><th>Situación</th><th>Próxima acción</th><th>Prioridad</th><th>Último contacto</th><th>Estado</th></tr></thead><tbody>
-      ${all.slice(0, shown).map((x) => `<tr data-fu-open="${esc(x.key)}" tabindex="0" style="cursor:pointer"><td><strong>${esc(x.name)}</strong>${x.sub && x.sub !== x.name ? `<div class="sub">${esc(x.sub)}</div>` : ''}</td><td>${esc(fuName(x.unit))}</td><td>${esc(x.owner || '—')}</td><td>${esc(x.stageTitle)}</td><td>${esc(x.situationLabel)}</td><td>${esc(x.action || x.actionReason || '—')}</td><td>${esc(F.PRIORITY_LABEL[x.priority])}</td><td>${esc(ago(x.since) || '—')}</td><td>${x.claim ? `Lo tiene ${esc(x.claim.by)}` : x.blocked ? `<span style="color:var(--bad-text)">${esc(x.blocked)}</span>` : x.dueAt ? `Sale ${esc(dayTime(x.dueAt))}` : 'Lista'}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Sin resultados.</td></tr>'}
+      ${tagged ? `<div class="os-fu-queue-topfilters" data-testid="fu-prospectos-topfilters">${fuTagBars(q, loose, 'prospectos')}</div>` : ''}
+      <section class="card glass"><div class="table-wrap"><table><thead><tr><th>Prospecto</th><th>Producto</th>${tagged ? '<th>Rubro</th><th>SDR</th>' : ''}<th>Responsable</th><th>Etapa</th><th>Situación</th><th>Próxima acción</th><th>Prioridad</th><th>Último contacto</th><th>Estado</th></tr></thead><tbody>
+      ${all.slice(0, shown).map((x) => `<tr data-fu-open="${esc(x.key)}" tabindex="0" style="cursor:pointer"><td><strong>${esc(x.name)}</strong>${x.sub && x.sub !== x.name ? `<div class="sub">${esc(x.sub)}</div>` : ''}</td><td>${esc(fuName(x.unit))}</td>${tagged ? `<td>${esc(rubroName(tags(x).rubro))}</td><td>${esc(sdrName(tags(x).sdr))}</td>` : ''}<td>${esc(x.owner || '—')}</td><td>${esc(x.stageTitle)}</td><td>${esc(x.situationLabel)}</td><td>${esc(x.action || x.actionReason || '—')}</td><td>${esc(F.PRIORITY_LABEL[x.priority])}</td><td>${esc(ago(x.since) || '—')}</td><td>${x.claim ? `Lo tiene ${esc(x.claim.by)}` : x.blocked ? `<span style="color:var(--bad-text)">${esc(x.blocked)}</span>` : x.dueAt ? `Sale ${esc(dayTime(x.dueAt))}` : 'Lista'}</td></tr>`).join('') || `<tr><td colspan="${tagged ? 11 : 9}" class="empty">Sin resultados.</td></tr>`}
       </tbody></table></div>${all.length > shown ? `<div style="text-align:center;padding:8px"><button class="btn small" type="button" data-more-block="fu-prospectos">Ver los ${int(all.length - shown)} restantes</button></div>` : ''}</section>`;
   }
 
@@ -4943,6 +5014,7 @@
       case 'queue-more': fuQueueState().limit+=25;render();break;
       case 'queue-filters': {const q=fuQueueState();q.filtersOpen=!q.filtersOpen;render();break;}
       case 'queue-executor': {const q=fuQueueState();q.executor=ds.fuExecutor||null;q.limit=25;render();break;}
+      case 'tag-rubro': case 'tag-sdr': {const q=fuQueueState();q[ds.fu==='tag-rubro'?'rubro':'sdr']=ds.fuTag||null;q.limit=25;state.more['fu-prospectos']=false;render();break;}
       case 'queue-period': {const q=fuQueueState();q.period=ds.fuPeriod||null;q.limit=25;render();break;}
       case 'queue-line': {const q=fuQueueState();q.line=ds.fuLine||null;q.limit=25;render();break;}
       case 'funnel-period': {
