@@ -3093,6 +3093,14 @@
     const accounts=fuTurniaAccounts();
     const hit=fuTagCache.get(x);
     if(hit&&hit.accounts===accounts)return hit.tags;
+    const acc=fuIndexedAccount(x,accounts);
+    const src={...(acc||{}),name:x.name||acc?.name,...(x.segment?{segment:x.segment,rubro:''}:{}),sdr:x.sdr||acc?.sdr||''};
+    const tags={rubro:u.rubroOf(src),sdr:u.sdrOf(src)};
+    fuTagCache.set(x,{accounts,tags});
+    return tags;
+  }
+  /** La cuenta de Turnia de una tarea de la cola (por código, id o nombre), con un índice por lista de cuentas. */
+  function fuIndexedAccount(x,accounts) {
     let acc=null;
     if(accounts){
       let idx=fuAccountIndex.get(accounts);
@@ -3106,10 +3114,7 @@
       }
       acc=(x.code&&idx.id.get(x.code))||idx.id.get(x.id)||idx.name.get(String(x.name||'').trim().toLowerCase())||null;
     }
-    const src={...(acc||{}),name:x.name||acc?.name,...(x.segment?{segment:x.segment,rubro:''}:{}),sdr:x.sdr||acc?.sdr||''};
-    const tags={rubro:u.rubroOf(src),sdr:u.sdrOf(src)};
-    fuTagCache.set(x,{accounts,tags});
-    return tags;
+    return acc;
   }
   /** ¿Pasa el selector de rubro y SDR? `skip` deja afuera uno, para contar sus opciones. */
   function fuTagOk(x,q,skip) {
@@ -3974,6 +3979,7 @@
   function fuProspectos() {
     const pu = poolUnit();
     if (pu && !state.demo) return renderPool(pu);
+    if (fuScope() === 'turnia' && !state.demo) return fuTurniaProspectos();
     const n = state.fu.n;
     const f = state.fu.f;
     const scope = fuScope(), q = fuQueueState(), tagged = scope === 'turnia';
@@ -3988,6 +3994,58 @@
       <section class="card glass"><div class="table-wrap"><table><thead><tr><th>Prospecto</th><th>Producto</th>${tagged ? '<th>Rubro</th><th>SDR</th>' : ''}<th>Responsable</th><th>Etapa</th><th>Situación</th><th>Próxima acción</th><th>Prioridad</th><th>Último contacto</th><th>Estado</th></tr></thead><tbody>
       ${all.slice(0, shown).map((x) => `<tr data-fu-open="${esc(x.key)}" tabindex="0" style="cursor:pointer"><td><strong>${esc(x.name)}</strong>${x.sub && x.sub !== x.name ? `<div class="sub">${esc(x.sub)}</div>` : ''}</td><td>${esc(fuName(x.unit))}</td>${tagged ? `<td>${esc(rubroName(tags(x).rubro))}</td><td>${esc(sdrName(tags(x).sdr))}</td>` : ''}<td>${esc(x.owner || '—')}</td><td>${esc(x.stageTitle)}</td><td>${esc(x.situationLabel)}</td><td>${esc(x.action || x.actionReason || '—')}</td><td>${esc(F.PRIORITY_LABEL[x.priority])}</td><td>${esc(ago(x.since) || '—')}</td><td>${x.claim ? `Lo tiene ${esc(x.claim.by)}` : x.blocked ? `<span style="color:var(--bad-text)">${esc(x.blocked)}</span>` : x.dueAt ? `Sale ${esc(dayTime(x.dueAt))}` : 'Lista'}</td></tr>`).join('') || `<tr><td colspan="${tagged ? 11 : 9}" class="empty">Sin resultados.</td></tr>`}
       </tbody></table></div>${all.length > shown ? `<div style="text-align:center;padding:8px"><button class="btn small" type="button" data-more-block="fu-prospectos">Ver los ${int(all.length - shown)} restantes</button></div>` : ''}</section>`;
+  }
+
+  // Prospectos de Turnia (02/12/2026): toda su base (?vista=filas), no solo lo que ya tiene una tarea en la
+  // cola. La cola la arma Turnia y no mete a todos los nuevos a la vez, así que los ~100 que sumó Axel no se
+  // veían. Cada cuenta dice si está en la cola (lista, programada o bloqueada y por qué) o todavía no.
+  const FU_TP_STATES=[['','Todas'],['sin_contactar','Sin contactar'],['en_cola','En la cola'],['fuera','Fuera de la cola']];
+  function fuTurniaProspectos() {
+    const u=unitOf('turnia'),q=fuQueueState(),n=state.fu.n,d=state.data.turnia;
+    const accounts=d?.accounts||null;
+    if(!accounts&&!d?.loading&&!d?.error&&!unitRequests.has('turnia'))setTimeout(()=>loadUnit('turnia',{quiet:true,noSync:true}).then(()=>{if(state.unit==='turnia'&&state.view==='prospectos')render();}).catch(()=>{}),0);
+    const hero=(title,sub)=>`<section class="hero"><div><span class="eyebrow">Prospectos · Turnia</span><h1>${title}</h1><p>${sub}</p></div></section>`;
+    if(!accounts){
+      if(d?.error)return hero('No pudimos traer la base de Turnia',esc(d.error))+'<section class="card glass"><button class="btn primary" type="button" data-fu="tp-reload">REINTENTAR</button></section>';
+      return hero('Cargando la base de Turnia…','Traemos todas las cuentas de su panel (Prospección), no solo las que ya están en la cola.');
+    }
+    const items=[...(n?.queue||[]),...(n?.scheduled||[]),...(n?.blocked||[])].filter(x=>x.unit==='turnia');
+    const byAcc=new Map();
+    for(const x of items){const a=fuIndexedAccount(x,accounts);if(a&&!byAcc.has(a.id))byAcc.set(a.id,x);}
+    const tp=state.fu.tp||(state.fu.tp={status:'',q:''});
+    const needle=C.norm(tp.q||'');
+    const rows=accounts.map(a=>{
+      const item=byAcc.get(a.id)||null;
+      const status=a.stage==='por_contactar'&&!item?'sin_contactar':item?'en_cola':'fuera';
+      return {a,item,status,rubro:u.rubroOf(a),sdr:u.sdrOf(a)};
+    });
+    const ok=(r,skip)=>(skip==='rubro'||!q.rubro||r.rubro===q.rubro)&&(skip==='sdr'||!q.sdr||r.sdr===q.sdr)&&(skip==='status'||!tp.status||r.status===tp.status||(tp.status==='sin_contactar'&&r.a.stage==='por_contactar'))
+      &&(!needle||C.norm([r.a.name,r.a.org,r.a.zone,r.a.phone,r.a.campaign,r.a.source].join(' ')).includes(needle));
+    const list=rows.filter(r=>ok(r));
+    const order={sin_contactar:0,en_cola:1,fuera:2};
+    list.sort((x,y)=>order[x.status]-order[y.status]||String(x.a.name||'').localeCompare(String(y.a.name||''),'es'));
+    const shown=state.more['fu-prospectos']?list.length:100;
+    const count=(kind,key)=>rows.filter(r=>ok(r,kind)&&r[kind]===key).length;
+    const bar=(kind,label,options)=>`<div class="os-fu-executor-bar os-fu-tag-bar" role="group" aria-label="${label}" data-testid="fu-prospectos-${kind}">
+      <span class="os-fu-tag-label">${label}</span>
+      ${[['','Todos'],...options].map(([k,l])=>[k,l,k?count(kind,k):rows.filter(r=>ok(r,kind)).length]).filter(([k,,c])=>!k||c>0||q[kind]===k||kind==='rubro')
+        .map(([k,l,c])=>`<button type="button" data-fu="tag-${kind}" data-fu-tag="${k}" aria-pressed="${(q[kind]||'')===k}" class="${(q[kind]||'')===k?'is-on':''}">${esc(l)} <b>${int(c)}</b></button>`).join('')}
+    </div>`;
+    const stateChip=FU_TP_STATES.map(([k,l])=>{const c=k?rows.filter(r=>ok(r,'status')&&(r.status===k||(k==='sin_contactar'&&r.a.stage==='por_contactar'))).length:rows.filter(r=>ok(r,'status')).length;
+      return `<button type="button" data-fu="tp-status" data-fu-tag="${k}" aria-pressed="${tp.status===k}" class="${tp.status===k?'is-on':''}">${esc(l)} <b>${int(c)}</b></button>`;}).join('');
+    const rubroName=(k)=>(u.rubros.find(([r])=>r===k)||[,'—'])[1],sdrName=(k)=>(u.sdrs.find(([r])=>r===k)||[,'—'])[1];
+    const where=(r)=>!r.item?(r.status==='sin_contactar'?'<span class="badge plain">Todavía no entró</span>':'—')
+      :r.item.claim?`Lo tiene ${esc(r.item.claim.by)}`:r.item.blocked?`<span style="color:var(--bad-text)">${esc(r.item.blocked)}</span>`:r.item.dueAt?`Sale ${esc(dayTime(r.item.dueAt))}`:'<span class="badge live">Lista</span>';
+    const total=rows.length,fresh=rows.filter(r=>r.a.stage==='por_contactar').length,inQueue=rows.filter(r=>r.item).length;
+    return `${hero(`${int(list.length)} prospecto${list.length===1?'':'s'}`,`Toda la base de Turnia: ${int(total)} cuentas, ${int(fresh)} sin contactar y ${int(inQueue)} con una tarea en la cola. La cola la arma Turnia y suma a los nuevos de a poco (según su cupo del día); los que todavía no entraron figuran como «Todavía no entró».`)}
+      <div class="os-fu-queue-topfilters" data-testid="fu-prospectos-topfilters">
+        <div class="os-fu-tag-bars" data-testid="fu-prospectos-tags">${bar('rubro','Rubro',u.rubros)}${bar('sdr','SDR',u.sdrs)}</div>
+        <div class="os-fu-period-bar" role="group" aria-label="Estado" data-testid="fu-prospectos-status">${stateChip}</div>
+        <div class="os-fu-queue-compact-search" style="max-width:420px"><input class="input" type="search" data-fu-tp-search value="${esc(tp.q||'')}" placeholder="Buscar por nombre, zona, lista o teléfono" aria-label="Buscar prospecto"></div>
+      </div>
+      <section class="card glass"><div class="table-wrap"><table data-testid="fu-turnia-prospectos"><thead><tr><th>Prospecto</th><th>Rubro</th><th>SDR</th><th>Zona</th><th>Lista</th><th>Etapa</th><th>En la cola</th><th>Último contacto</th></tr></thead><tbody>
+      ${list.slice(0,shown).map(r=>`<tr ${r.item?`data-fu-open="${esc(r.item.key)}"`:`data-open-account="${esc(r.a.id)}"`} tabindex="0" style="cursor:pointer" data-testid="fu-turnia-prospecto" data-status="${r.status}"><td><strong>${esc(r.a.name||r.a.org||r.a.id)}</strong>${r.a.org&&r.a.org!==r.a.name?`<div class="sub">${esc(r.a.org)}</div>`:''}</td><td>${esc(rubroName(r.rubro))}</td><td>${esc(sdrName(r.sdr))}</td><td>${esc(r.a.zone||'—')}</td><td>${esc(r.a.campaign||'—')}</td><td>${esc(u.stageLabel(r.a.stage))}</td><td>${where(r)}</td><td>${esc(ago(r.a.lastContact)||'—')}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">No hay prospectos en este filtro.</td></tr>'}
+      </tbody></table></div>${list.length>shown?`<div style="text-align:center;padding:8px"><button class="btn small" type="button" data-more-block="fu-prospectos">Ver los ${int(list.length-shown)} restantes</button></div>`:''}</section>`;
   }
 
   // Native Habita interaction: selected condition chips + '+ AGREGAR'.
@@ -5014,6 +5072,8 @@
       case 'queue-more': fuQueueState().limit+=25;render();break;
       case 'queue-filters': {const q=fuQueueState();q.filtersOpen=!q.filtersOpen;render();break;}
       case 'queue-executor': {const q=fuQueueState();q.executor=ds.fuExecutor||null;q.limit=25;render();break;}
+      case 'tp-status': {const tp=state.fu.tp||(state.fu.tp={status:'',q:''});tp.status=ds.fuTag||'';state.more['fu-prospectos']=false;render();break;}
+      case 'tp-reload': {state.data.turnia=null;loadUnit('turnia',{quiet:true,noSync:true}).then(render);render();break;}
       case 'tag-rubro': case 'tag-sdr': {const q=fuQueueState();q[ds.fu==='tag-rubro'?'rubro':'sdr']=ds.fuTag||null;q.limit=25;state.more['fu-prospectos']=false;render();break;}
       case 'queue-period': {const q=fuQueueState();q.period=ds.fuPeriod||null;q.limit=25;render();break;}
       case 'queue-line': {const q=fuQueueState();q.line=ds.fuLine||null;q.limit=25;render();break;}
@@ -5731,6 +5791,12 @@
     if(!e.target.matches('[data-fu-rule-version]')&& !e.target.closest('[data-ab-card]') &&
       Boolean(e.target.closest('[data-fu-rule-form], [data-fu-turnia-rule-form], [data-fu-new-rule-message]')))
       fuRulesState(state.unit).dirty=true;
+    if(e.target.matches('[data-fu-tp-search]')){
+      const target=e.target,tp=state.fu.tp||(state.fu.tp={status:'',q:''});tp.q=target.value;state.more['fu-prospectos']=false;
+      clearTimeout(target._t);
+      target._t=setTimeout(()=>{const pos=target.selectionStart;render();const next=$('[data-fu-tp-search]');if(next){next.focus();next.setSelectionRange(pos,pos)}},230);
+      return;
+    }
     if(e.target.matches('[data-fu-queue-search]')){
       const target=e.target,q=fuQueueState();q.search=target.value;q.limit=25;
       clearTimeout(target._t);

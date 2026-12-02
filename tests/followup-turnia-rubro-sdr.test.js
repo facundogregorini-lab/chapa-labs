@@ -51,3 +51,12 @@ test('Rubro y SDR: arriba de la cola y en Prospectos, y filtran la lista y las t
   assert.match(app, /fuExecutor\(x\)===q\.executor\)&&fuTagOk\(x,q\)&&inTime\(x\)/);
   assert.match(app, /case 'tag-rubro': case 'tag-sdr':/);
 });
+
+test('Prospectos de Turnia lista toda su base (no solo lo que ya tiene tarea) y marca si está en la cola', () => {
+  assert.match(app, /if \(fuScope\(\) === 'turnia' && !state\.demo\) return fuTurniaProspectos\(\);/);
+  const fn = app.slice(app.indexOf('  function fuTurniaProspectos'), app.indexOf("  // Native Habita interaction"));
+  assert.match(fn, /accounts\.map\(a=>/);
+  assert.match(fn, /Todavía no entró/);
+  assert.match(fn, /data-fu="tp-status"/);
+  assert.match(app, /case 'tp-status':/);
+});
