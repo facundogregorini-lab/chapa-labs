@@ -64,6 +64,7 @@ Axel sumó a la base de Turnia unos 100 prospectos nuevos, entre odontólogos y 
 - Los dos filtran la lista, las tarjetas de etapas, los períodos y «Ejecutar siguiente», y cada opción muestra cuántos hay. En Prospectos se suman las columnas Rubro y SDR, y el Embudo puede cortarse por Rubro en «Por segmento».
 - Si la cola de Turnia ya manda `rubro`/`segment` y `sdr` en cada tarea, se usan esos valores. Si no, se toman de su cuenta (`?vista=filas`), que el panel trae una vez en segundo plano.
 - habita. no lo necesita, porque su base tiene un solo rubro (inmobiliarias).
+- **Prospectos de Turnia muestra toda la base (02/12/2026, segunda parte):** antes, la pestaña listaba solo las cuentas que ya tenían una tarea en la cola de Turnia. Turnia suma a la cola de a poco los que nunca se contactaron, así que de los prospectos nuevos de Axel se veía uno solo. Ahora lista todas las cuentas de su base (`?vista=filas`), con Rubro, SDR, zona, lista y etapa. La columna «En la cola» dice si la cuenta está lista, programada o bloqueada (y por qué), o si «Todavía no entró». Filtros: Rubro, SDR, estado (Sin contactar · En la cola · Fuera de la cola) y búsqueda. Al tocar una fila se abre su tarea, si la tiene, o su ficha (`fuTurniaProspectos` en `app.js`).
 
 ## Turnia · Odontólogos (`?vista=odontologos`)
 
